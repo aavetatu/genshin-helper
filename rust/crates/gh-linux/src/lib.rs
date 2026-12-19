@@ -11,6 +11,7 @@ pub mod gamepad;
 pub mod hotkey;
 pub mod hotkey_conflicts;
 mod hotkey_parse;
+mod hyprland;
 pub mod locale;
 pub mod peer_auth;
 pub mod runtime;

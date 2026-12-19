@@ -116,19 +116,7 @@ pub const GAME_IGNORED_TITLE_SUBSTRINGS: [&str; 6] = [
 pub const GAME_IGNORED_CLASSES: [&str; 2] =
     ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"];
 
-pub const BROWSER_KEYWORDS: [&str; 11] = [
-    "hoyolab",
-    "interactive map",
-    "interactive world map",
-    "bản đồ tương tác",
-    "テイワットマップ",
-    "genshin helper",
-    "appsample",
-    "yuanshen",
-    "原神地图",
-    "mapgenie",
-    "gamedot",
-];
+pub use gh_core::browser_titles::{BROWSER_KEYWORDS, provider_browser_keywords};
 
 pub const BROWSER_CLASSES: [&str; 2] = ["chrome_widgetwin_1", "mozillawindowclass"];
 
@@ -353,25 +341,6 @@ enum BrowserMatch {
     Generic,
 }
 
-/// Title keywords specific to an individual interactive map provider (used so Quick-Switch
-/// `Alt+Q` focuses the exact browser window hosting the active map provider when multiple
-/// browsers with different map sources are open simultaneously).
-pub fn provider_browser_keywords(provider: &str) -> &'static [&'static str] {
-    match provider.trim().to_ascii_lowercase().as_str() {
-        "hoyolab" | "miyoushe" => &[
-            "hoyolab",
-            "bản đồ tương tác",
-            "teyvat interactive map",
-            "テイワットマップ",
-            "interactive map",
-        ],
-        "appsample" => &["appsample", "genshin impact interactive world map"],
-        "kongying" => &["yuanshen", "原神地图", "空荧"],
-        "mapgenie" => &["mapgenie"],
-        "gamedot" => &["gamedot"],
-        _ => &[],
-    }
-}
 
 fn browser_window_precheck(
     title_lower: &str,

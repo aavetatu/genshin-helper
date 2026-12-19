@@ -103,8 +103,9 @@ impl WindowFinder {
         })
         .unwrap_or(false)
     }
-    pub fn is_foreground_map_browser(_preferred_provider: Option<&str>) -> bool {
-        false
+    pub fn is_foreground_map_browser(preferred_provider: Option<&str>) -> bool {
+        let pref = preferred_provider.map(str::trim).filter(|s| !s.is_empty());
+        crate::hyprland::active().is_some_and(|c| crate::hyprland::browser_rank(&c, pref, true).is_some())
     }
     /// Linux keeps the HUD only while the game has focus. Windows also keeps it beside a
     /// non-covering window, but X11 cannot see Wayland windows (browser, chat) to judge that.
@@ -129,17 +130,19 @@ impl WindowFinder {
     pub fn find_game_window_any_state(titles: &[&str]) -> Option<isize> {
         Self::get_game_window(titles, false).map(|w| w.0)
     }
-    pub fn find_browser_window_any_state(_specific_only: bool) -> Option<isize> {
-        None
+    /// Browser handles on Linux are Hyprland window addresses (see `hyprland`).
+    pub fn find_browser_window_any_state(specific_only: bool) -> Option<isize> {
+        crate::hyprland::find_browser(None, specific_only)
     }
     pub fn find_browser_window_for_provider(
-        _preferred_provider: Option<&str>,
-        _specific_only: bool,
+        preferred_provider: Option<&str>,
+        specific_only: bool,
     ) -> Option<isize> {
-        None
+        crate::hyprland::find_browser(preferred_provider, specific_only)
     }
-    pub fn focus_window(_hwnd: isize) -> bool {
-        false
+    /// Focuses a Hyprland window address (as returned by the browser finders).
+    pub fn focus_window(hwnd: isize) -> bool {
+        crate::hyprland::focus(hwnd)
     }
 }
 

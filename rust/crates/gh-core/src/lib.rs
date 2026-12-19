@@ -5,6 +5,7 @@
 
 pub mod assets;
 pub mod atomic_io;
+pub mod browser_titles;
 pub mod config;
 pub mod cross_map_import;
 pub mod frame;
