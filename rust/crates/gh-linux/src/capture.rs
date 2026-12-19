@@ -1,10 +1,68 @@
-//! Game window discovery and frame capture.
+//! Game window discovery and frame capture over X11 (the game is an XWayland client).
 //!
-//! shortcut: inert until the X11 (XComposite) backend lands; the game window is never found,
-//! so tracking stays idle instead of misbehaving.
+//! Screen-region captures are served from the game window's own pixels: on Wayland the X root
+//! window does not hold other clients' content, so regions outside the game window return `None`.
 
 use crate::wgc_hdr::{MonitorHdrInfo, WgcWindowCaptureOutcome};
-use gh_core::frame::FrameBuf;
+use crate::x11::{WinRect, with_x11};
+use gh_core::frame::{FrameBuf, PixelFormat};
+use std::sync::Mutex;
+
+/// Last game window found by `get_game_window`, used to map screen regions into it.
+static LAST_GAME: Mutex<Option<WinRect>> = Mutex::new(None);
+
+fn last_game() -> Option<WinRect> {
+    *LAST_GAME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn window_id(hwnd: isize) -> Option<u32> {
+    u32::try_from(hwnd).ok().filter(|&id| id != 0)
+}
+
+fn active_window() -> Option<u32> {
+    with_x11(|x| x.active_window()).flatten()
+}
+
+/// Reads screen region (`l`, `t`, `w`, `h`) from `win` into `dst` as `format` (BGR or BGRA).
+fn read_into(win: WinRect, l: i32, t: i32, w: i32, h: i32, format: PixelFormat, dst: &mut FrameBuf) -> bool {
+    if !win.contains(l, t, w, h) {
+        return false;
+    }
+    let Some(bgrx) = with_x11(|x| x.read_bgrx(win.id, l - win.x, t - win.y, w, h)).flatten() else {
+        return false;
+    };
+    dst.data.clear();
+    match format {
+        PixelFormat::Bgr8 => {
+            dst.data.reserve(bgrx.len() / 4 * 3);
+            for px in bgrx.as_chunks::<4>().0 {
+                dst.data.extend_from_slice(&px[..3]);
+            }
+        }
+        _ => {
+            dst.data.extend_from_slice(&bgrx);
+            for px in dst.data.as_chunks_mut::<4>().0 {
+                px[3] = 255;
+            }
+        }
+    }
+    dst.width = w as u32;
+    dst.height = h as u32;
+    dst.format = format;
+    dst.stride = w as usize * format.channels();
+    true
+}
+
+fn read_new(win: WinRect, l: i32, t: i32, w: i32, h: i32, format: PixelFormat) -> Option<FrameBuf> {
+    let mut out = FrameBuf::new_zeroed(0, 0, format);
+    read_into(win, l, t, w, h, format, &mut out).then_some(out)
+}
+
+/// Current rect of `hwnd`, or `None` if it is gone or not viewable.
+fn window_rect(hwnd: isize) -> Option<WinRect> {
+    let id = window_id(hwnd)?;
+    with_x11(|x| x.rect(id)).flatten()
+}
 
 /// Kept for API parity with the GDI backend's raster-op guard.
 pub const BITBLT_ROP_SRCCOPY: u32 = 0x00CC_0020;
@@ -17,31 +75,46 @@ pub fn ensure_default_desktop() {}
 pub struct WindowFinder;
 
 impl WindowFinder {
+    // shortcut: `allow_screen_fallback` is ignored (no full-desktop capture on Wayland), add one
+    // via the compositor's screencopy protocol if a caller needs it.
     pub fn get_game_window(
-        _titles: &[&str],
+        titles: &[&str],
         _allow_screen_fallback: bool,
     ) -> Option<(isize, i32, i32, i32, i32)> {
-        None
+        // Same minimum size as Windows, which skips launcher and splash windows.
+        let found = with_x11(|x| x.find_by_title(titles, 1000, 600)).flatten();
+        *LAST_GAME.lock().unwrap_or_else(|e| e.into_inner()) = found;
+        found.map(|r| (r.id as isize, r.x, r.y, r.w, r.h))
     }
     pub fn cursor_screen_pos() -> Option<(i32, i32)> {
-        None
+        with_x11(|x| x.cursor())
     }
-    pub fn is_window_foreground(_hwnd: isize) -> bool {
-        false
+    pub fn is_window_foreground(hwnd: isize) -> bool {
+        window_id(hwnd).is_some_and(|id| active_window() == Some(id))
     }
-    pub fn is_foreground_game_or_own(_titles: &[&str], _own_hwnds: &[isize]) -> bool {
-        false
+    // shortcut: own HUD windows are Wayland surfaces X11 cannot see, so `own_hwnds` never matches;
+    // revisit with the layer-shell HUD (phase 5).
+    pub fn is_foreground_game_or_own(titles: &[&str], _own_hwnds: &[isize]) -> bool {
+        with_x11(|x| {
+            Ok(match x.active_window()? {
+                Some(w) => crate::x11::title_matches(&x.title(w)?, titles),
+                None => false,
+            })
+        })
+        .unwrap_or(false)
     }
     pub fn is_foreground_map_browser(_preferred_provider: Option<&str>) -> bool {
         false
     }
+    // shortcut: "visible" means mapped and not minimized; a Wayland window covering the game is
+    // invisible to X11. Fine on a tiling compositor with the game fullscreen on its own monitor.
     pub fn is_game_visible_unfocused(
-        _hwnd: isize,
+        hwnd: isize,
         _game_rect: (i32, i32, i32, i32),
         _own_hwnds: &[isize],
         _keep_when_unfocused: bool,
     ) -> bool {
-        false
+        window_rect(hwnd).is_some()
     }
     // shortcut: fixed 1920x1080 until monitor geometry comes from the display backend.
     pub fn get_screen_dimensions() -> (i32, i32) {
@@ -53,8 +126,8 @@ impl WindowFinder {
     pub fn get_browser_window() -> Option<(isize, i32, i32, i32, i32)> {
         None
     }
-    pub fn find_game_window_any_state(_titles: &[&str]) -> Option<isize> {
-        None
+    pub fn find_game_window_any_state(titles: &[&str]) -> Option<isize> {
+        Self::get_game_window(titles, false).map(|w| w.0)
     }
     pub fn find_browser_window_any_state(_specific_only: bool) -> Option<isize> {
         None
@@ -88,44 +161,44 @@ impl ScreenCapturer {
     pub fn is_region_hdr(&self, _l: i32, _t: i32, _w: i32, _h: i32) -> bool {
         false
     }
-    pub fn capture_region(&self, _l: i32, _t: i32, _w: i32, _h: i32) -> Option<FrameBuf> {
-        None
+    pub fn capture_region(&self, l: i32, t: i32, w: i32, h: i32) -> Option<FrameBuf> {
+        read_new(last_game()?, l, t, w, h, PixelFormat::Bgr8)
     }
-    pub fn capture_region_into(&self, _l: i32, _t: i32, _w: i32, _h: i32, _dst: &mut FrameBuf) -> bool {
-        false
+    pub fn capture_region_into(&self, l: i32, t: i32, w: i32, h: i32, dst: &mut FrameBuf) -> bool {
+        last_game().is_some_and(|g| read_into(g, l, t, w, h, PixelFormat::Bgr8, dst))
     }
-    pub fn capture_region_bgra(&self, _l: i32, _t: i32, _w: i32, _h: i32) -> Option<FrameBuf> {
-        None
+    pub fn capture_region_bgra(&self, l: i32, t: i32, w: i32, h: i32) -> Option<FrameBuf> {
+        read_new(last_game()?, l, t, w, h, PixelFormat::Bgra8)
     }
-    pub fn capture_region_bgra_into(&self, _l: i32, _t: i32, _w: i32, _h: i32, _dst: &mut FrameBuf) -> bool {
-        false
+    pub fn capture_region_bgra_into(&self, l: i32, t: i32, w: i32, h: i32, dst: &mut FrameBuf) -> bool {
+        last_game().is_some_and(|g| read_into(g, l, t, w, h, PixelFormat::Bgra8, dst))
     }
-    pub fn capture_window_client_outcome(
-        &self,
-        _hwnd: isize,
-        _l: i32,
-        _t: i32,
-        _w: i32,
-        _h: i32,
-    ) -> WgcWindowCaptureOutcome {
-        WgcWindowCaptureOutcome::Failed
+    /// Reads screen region (`l`, `t`, `w`, `h`) from `hwnd`'s own pixels, wherever it is now.
+    pub fn capture_window_client_outcome(&self, hwnd: isize, l: i32, t: i32, w: i32, h: i32) -> WgcWindowCaptureOutcome {
+        match window_rect(hwnd).and_then(|r| read_new(r, l, t, w, h, PixelFormat::Bgra8)) {
+            Some(frame) => WgcWindowCaptureOutcome::Frame(frame),
+            None => WgcWindowCaptureOutcome::Failed,
+        }
     }
     pub fn capture_window_client_outcome_into(
         &self,
-        _hwnd: isize,
-        _l: i32,
-        _t: i32,
-        _w: i32,
-        _h: i32,
+        hwnd: isize,
+        l: i32,
+        t: i32,
+        w: i32,
+        h: i32,
         _dst: &mut FrameBuf,
     ) -> WgcWindowCaptureOutcome {
-        WgcWindowCaptureOutcome::Failed
+        self.capture_window_client_outcome(hwnd, l, t, w, h)
     }
-    pub fn capture_window_client(&self, _hwnd: isize, _l: i32, _t: i32, _w: i32, _h: i32) -> Option<FrameBuf> {
-        None
+    pub fn capture_window_client(&self, hwnd: isize, l: i32, t: i32, w: i32, h: i32) -> Option<FrameBuf> {
+        match self.capture_window_client_outcome(hwnd, l, t, w, h) {
+            WgcWindowCaptureOutcome::Frame(frame) => Some(frame),
+            _ => None,
+        }
     }
     pub fn window_capture_status(&self) -> String {
-        "unavailable".to_owned()
+        "x11".to_owned()
     }
     pub fn release_window_capture(&self) {}
     pub fn release_idle_captures(&self) {}
@@ -139,4 +212,38 @@ impl ScreenCapturer {
         Vec::new()
     }
     pub fn close(&self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs a running game: `cargo test -p gh-linux live_game -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_game_window_capture() {
+        let (hwnd, l, t, w, h) = WindowFinder::get_game_window(&["Genshin Impact", "原神"], false)
+            .expect("game window not found");
+        println!("game window {hwnd:#x} at ({l},{t}) {w}x{h}");
+        let cap = ScreenCapturer::new(DIB_POOL_SLOTS);
+        for (name, cw, ch) in [("minimap crop", 300, 300), ("full frame", w, h)] {
+            let start = std::time::Instant::now();
+            let mut frame = FrameBuf::new_zeroed(0, 0, PixelFormat::Bgr8);
+            let runs = 20;
+            for _ in 0..runs {
+                assert!(cap.capture_region_into(l, t, cw, ch, &mut frame), "{name} failed");
+            }
+            let per = start.elapsed() / runs;
+            let (lo, hi) = frame.data.iter().fold((255u8, 0u8), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+            println!("{name}: {}x{} in {per:?} per capture, value range {lo}..={hi}", frame.width, frame.height);
+            assert_eq!(frame.data.len(), cw as usize * ch as usize * 3);
+            assert!(hi > lo + 32, "{name} looks blank");
+        }
+        assert!(cap.capture_region(l - 10, t, 300, 300).is_none(), "outside the window must fail");
+        match cap.capture_window_client_outcome(hwnd, l, t, 64, 64) {
+            WgcWindowCaptureOutcome::Frame(f) => assert_eq!((f.width, f.format), (64, PixelFormat::Bgra8)),
+            _ => panic!("window capture failed"),
+        }
+        println!("cursor {:?}, game focused {}", WindowFinder::cursor_screen_pos(), WindowFinder::is_window_foreground(hwnd));
+    }
 }

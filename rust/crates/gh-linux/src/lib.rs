@@ -19,5 +19,6 @@ pub mod tray;
 pub mod wgc_hdr;
 pub mod win_ocr;
 pub mod wish_cache;
+mod x11;
 
 pub use gh_core::traits::{ConflictAdvisor, LocaleProvider, OcrProvider};
