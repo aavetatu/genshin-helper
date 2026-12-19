@@ -90,18 +90,22 @@ impl WindowFinder {
         with_x11(|x| x.cursor())
     }
     pub fn is_window_foreground(hwnd: isize) -> bool {
-        window_id(hwnd).is_some_and(|id| active_window() == Some(id))
+        window_id(hwnd).is_some_and(|id| {
+            active_window() == Some(id)
+                && with_x11(|x| x.title(id)).is_some_and(|t| crate::hyprland::xwayland_window_focused(&t).unwrap_or(true))
+        })
     }
     // shortcut: own HUD windows are Wayland surfaces X11 cannot see, so `own_hwnds` never matches;
     // revisit with the layer-shell HUD (phase 5).
     pub fn is_foreground_game_or_own(titles: &[&str], _own_hwnds: &[isize]) -> bool {
         with_x11(|x| {
             Ok(match x.active_window()? {
-                Some(w) => crate::x11::title_matches(&x.title(w)?, titles),
-                None => false,
+                Some(w) => Some(x.title(w)?).filter(|t| crate::x11::title_matches(t, titles)),
+                None => None,
             })
         })
-        .unwrap_or(false)
+        .flatten()
+        .is_some_and(|t| crate::hyprland::xwayland_window_focused(&t).unwrap_or(true))
     }
     pub fn is_foreground_map_browser(preferred_provider: Option<&str>) -> bool {
         let pref = preferred_provider.map(str::trim).filter(|s| !s.is_empty());

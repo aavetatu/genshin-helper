@@ -68,8 +68,20 @@ pub(crate) fn active() -> Option<Client> {
     serde_json::from_str::<Value>(&request("j/activewindow")?).ok().as_ref().and_then(parse_client)
 }
 
+/// Focuses a window: Hyprland 0.57+ Lua dispatch first, then the older `focuswindow` syntax.
 pub(crate) fn focus(address: isize) -> bool {
-    request(&format!("dispatch focuswindow address:0x{address:x}")).is_some_and(|r| r.trim() == "ok")
+    let ok = |cmd: String| request(&cmd).is_some_and(|r| r.trim() == "ok");
+    ok(format!("dispatch hl.dsp.focus({{ window = \"address:0x{address:x}\" }})"))
+        || ok(format!("dispatch focuswindow address:0x{address:x}"))
+}
+
+/// Whether Hyprland's focused window is an XWayland window titled `title`; `None` outside
+/// Hyprland. XWayland keeps `_NET_ACTIVE_WINDOW` on the game after a switch to another
+/// workspace, so X11 alone cannot tell that the game lost focus.
+pub(crate) fn xwayland_window_focused(title: &str) -> Option<bool> {
+    let reply = request("j/activewindow")?;
+    let active = serde_json::from_str::<Value>(&reply).ok();
+    Some(active.as_ref().and_then(parse_client).is_some_and(|c| c.xwayland && c.title == title))
 }
 
 /// How well `client` matches as the map browser: 3 active provider's map tab, 2 any map tab,
@@ -152,5 +164,10 @@ mod tests {
         }
         println!("active: {:?}", active().map(|c| c.class));
         println!("map browser: {:?}, game: {:?}", find_browser(Some("hoyolab"), false), find_game(&["Genshin Impact", "原神"]));
+        // Re-focusing the focused window changes nothing but proves the dispatch syntax works.
+        if let Some(a) = active() {
+            assert!(focus(a.address), "focus dispatch rejected by this Hyprland version");
+            assert_eq!(xwayland_window_focused(&a.title), Some(a.xwayland));
+        }
     }
 }
