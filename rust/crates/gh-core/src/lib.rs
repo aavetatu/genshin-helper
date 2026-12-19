@@ -44,6 +44,8 @@ pub const WORLD_ANCHOR_MAP_IDS: [i32; 4] = [2, 9, 34, 36];
 pub const ARROW_PIVOT_OFFSET_PX_1440: f64 = 2.78;
 
 /// Win32 message & affinity constants shared between `gh-net`, `gh-win32`, and `gh-hud`.
+/// `WM_APP` is the Win32 app-message base; the Linux HUD host reuses the same numbering.
+pub const WM_APP: u32 = 0x8000;
 pub const WM_APP_CAPTURE_AFFINITY: u32 = 0x8015;
 pub const WDA_NONE: u32 = 0x00;
 pub const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;

@@ -17,7 +17,7 @@ use std::time::Instant;
 use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
-use windows::Win32::UI::WindowsAndMessaging::WM_APP;
+use gh_core::WM_APP;
 
 pub const TOAST_FADE_DURATION_MS: u64 = 350;
 pub const TOAST_FADE_TICK_MS: u32 = 25;
@@ -705,7 +705,8 @@ impl Default for HudToastOverlay {
     }
 }
 
-#[cfg(test)]
+// Exercises real Win32 windows (HWND styles, GDI counters, display affinity).
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use crate::layered::{EX_STYLE_CLICK_THROUGH, premultiplied_rgba_to_bgra};

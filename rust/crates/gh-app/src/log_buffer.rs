@@ -8,6 +8,7 @@ use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
+#[cfg(windows)]
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 pub const DEFAULT_LOG_CAPACITY: usize = 600;
@@ -110,7 +111,10 @@ impl<S: Subscriber> Layer<S> for LogRingBuffer {
         event.record(&mut visitor);
 
         // SAFETY: `GetLocalTime` fills stack-allocated `SYSTEMTIME`.
+        #[cfg(windows)]
         let st = unsafe { GetLocalTime() };
+        #[cfg(not(windows))]
+        let st = gh_win32::runtime::get_local_time();
         let ts = format!(
             "{:02}:{:02}:{:02}.{:03}",
             st.wHour, st.wMinute, st.wSecond, st.wMilliseconds

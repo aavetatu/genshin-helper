@@ -621,6 +621,7 @@ dependencies = [
  "gh-core",
  "gh-cv",
  "gh-hud",
+ "gh-linux",
  "gh-net",
  "gh-win32",
  "image",
@@ -676,6 +677,7 @@ version = "5.12.0"
 dependencies = [
  "cosmic-text",
  "gh-core",
+ "gh-linux",
  "gh-win32",
  "image",
  "serde",
@@ -683,6 +685,16 @@ dependencies = [
  "thiserror",
  "tiny-skia",
  "windows",
+]
+
+[[package]]
+name = "gh-linux"
+version = "5.12.0"
+dependencies = [
+ "gh-core",
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -711,6 +723,7 @@ dependencies = [
  "gh-core",
  "gh-cv",
  "gh-hud",
+ "gh-linux",
  "gh-net",
  "gh-win32",
  "image",

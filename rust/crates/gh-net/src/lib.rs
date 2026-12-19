@@ -10,6 +10,8 @@ pub mod cross_map_service;
 pub mod hd_assets;
 pub mod hoyolab_sync;
 pub mod lan_companion;
+#[cfg(target_os = "linux")]
+mod linux_peer;
 pub mod marker_links;
 pub mod pin_guide;
 pub mod sync_server;

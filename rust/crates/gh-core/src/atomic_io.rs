@@ -24,9 +24,6 @@ const FILE_SHARE_READ_ONLY: u32 = 0x0000_0001;
 
 /// Returns `true` if `meta` describes a symlink or Windows NTFS reparse point (junction/mount).
 pub fn is_reparse_or_symlink(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -34,7 +31,7 @@ pub fn is_reparse_or_symlink(meta: &std::fs::Metadata) -> bool {
             return true;
         }
     }
-    false
+    meta.file_type().is_symlink()
 }
 
 /// Checks every existing path component (excluding filesystem roots) for symlinks or reparse points.
@@ -532,6 +529,8 @@ mod tests {
 
     #[test]
     fn replace_with_retry_retries_sharing_and_permission_errors() {
+        // Win32 ERROR_ACCESS_DENIED / SHARING_VIOLATION / LOCK_VIOLATION (5 is EIO on Linux).
+        #[cfg(windows)]
         for raw_code in [5, 32, 33] {
             let mut calls = 0usize;
             replace_with_retry_using(

@@ -1,5 +1,9 @@
 //! Dev-only deterministic replay harness and diagnostic importer (`gh-sim`).
 
+// Linux provides the gh-win32 module paths from gh-linux, so `gh_win32::...` resolves on both.
+#[cfg(target_os = "linux")]
+extern crate gh_linux as gh_win32;
+
 pub mod capturer;
 pub mod compact;
 pub mod compositor;

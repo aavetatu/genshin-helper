@@ -40,8 +40,8 @@ use tiny_skia::{
     Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, PathBuilder, Pixmap,
     PixmapPaint, Stroke, Transform,
 };
-use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, WM_APP};
+use gh_core::WM_APP;
+use gh_win32::capture::WindowFinder;
 
 pub const WM_APP_RADAR_UPDATE: u32 = WM_APP + 41;
 pub const WM_APP_RADAR_HIDE: u32 = WM_APP + 42;
@@ -1413,15 +1413,7 @@ impl RadarUiState {
         let (rx, ry, body_deg, cam_deg) = self.step_motion(&scene, scale_px_per_world, dt);
 
         // Hover auto-fade when player holds Alt & hovers over Radar outside Edit Mode.
-        let cursor_pos = {
-            let mut pt = POINT::default();
-            // SAFETY: Plain Win32 read-only cursor query.
-            if unsafe { GetCursorPos(&mut pt).is_ok() } {
-                Some((pt.x, pt.y))
-            } else {
-                None
-            }
-        };
+        let cursor_pos = WindowFinder::cursor_screen_pos();
         let hovered = cursor_pos.is_some_and(|(px, py)| {
             px >= rect.x
                 && px < rect.x.saturating_add(rect.width)

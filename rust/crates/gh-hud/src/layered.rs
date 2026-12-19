@@ -880,6 +880,12 @@ impl<'a> LayeredWindowCtx<'a> {
         self.hwnd.0 as isize
     }
 
+    /// Queues a message to this window's own UI thread (shared API with the Linux host).
+    pub fn post_message(&self, msg: u32, wparam: usize, lparam: isize) -> bool {
+        // SAFETY: `self.hwnd` is the live window owned by this UI thread.
+        unsafe { PostMessageW(Some(self.hwnd), msg, WPARAM(wparam), LPARAM(lparam)).is_ok() }
+    }
+
     pub fn is_visible(&self) -> bool {
         self.inner.visible.get()
     }

@@ -39,6 +39,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
+#[cfg(windows)]
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
@@ -438,7 +439,10 @@ pub fn build_minimap_crop_preview(
 
 pub fn local_timestamp_compact_and_iso() -> (String, String) {
     // SAFETY: `GetLocalTime` writes a stack-allocated `SYSTEMTIME` struct.
+    #[cfg(windows)]
     let st = unsafe { GetLocalTime() };
+    #[cfg(not(windows))]
+    let st = gh_win32::runtime::get_local_time();
     let compact = format!(
         "{:04}{:02}{:02}_{:02}{:02}{:02}",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond

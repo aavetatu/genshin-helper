@@ -1,0 +1,13 @@
+[package]
+name = "gh-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux platform integration (same module paths as gh-win32)."
+
+[dependencies]
+gh-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc = "0.2"

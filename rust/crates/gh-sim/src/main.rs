@@ -1,5 +1,9 @@
 //! Dev-only CLI (`gh-sim`) for deterministic offline replay and diagnostic GT import.
 
+// Linux provides the gh-win32 module paths from gh-linux, so `gh_win32::...` resolves on both.
+#[cfg(target_os = "linux")]
+extern crate gh_linux as gh_win32;
+
 use clap::{Parser, Subcommand};
 use gh_sim::compact::{CompactOptions, CompactProfile, run_compact};
 use gh_sim::frames::{DEFAULT_DATA_DIR, DEFAULT_FRAME_FIXTURES_DIR, FramesOptions, run_frames};

@@ -3,6 +3,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// Linux provides the gh-win32 module paths from gh-linux, so `gh_win32::...` resolves on both.
+#[cfg(target_os = "linux")]
+extern crate gh_linux as gh_win32;
+
 use clap::Parser;
 use gh_app::callbacks::{
     AppConflictAdvisor, AppServerCallbacks, prefetch_startup_labels_if_online,
@@ -56,8 +60,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+#[cfg(windows)]
 use windows::Win32::UI::Shell::ShellExecuteW;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+#[cfg(windows)]
 use windows::core::{PCWSTR, w};
 
 #[derive(Debug, Clone, Parser)]
@@ -145,6 +152,17 @@ fn should_auto_elevate(args: &CliArgs, env_no_elevate: bool, is_elevated: bool) 
     !is_elevated && !args.no_elevate && !args.no_tray && !args.sync_data && !env_no_elevate
 }
 
+#[cfg(not(windows))]
+fn open_shell_target(target: &str) {
+    let _ = std::process::Command::new("xdg-open")
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+#[cfg(windows)]
 fn open_shell_target(target: &str) {
     let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` is NUL-terminated for the duration of `ShellExecuteW`.

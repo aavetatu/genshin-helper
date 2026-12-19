@@ -38,6 +38,31 @@ const TARGET_FONT_FILES: [&str; 8] = [
     "seguisym.ttf",
 ];
 
+/// Preferred UI families: Windows targets first, then common Linux system fonts (reached via
+/// the `load_system_fonts()` fallback), so the HUD never lands on an arbitrary script font.
+const SANS_SERIF_PREFERENCE: [&str; 7] = [
+    "Segoe UI",
+    "Arial",
+    "Tahoma",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "Cantarell",
+];
+
+fn pick_sans_serif_family(loaded: &HashSet<String>) -> String {
+    SANS_SERIF_PREFERENCE
+        .iter()
+        .find(|f| loaded.contains(**f))
+        .map(|f| (*f).to_owned())
+        .or_else(|| {
+            let mut names: Vec<&String> = loaded.iter().collect();
+            names.sort();
+            names.first().map(|s| (*s).clone())
+        })
+        .unwrap_or_else(|| "Segoe UI".to_owned())
+}
+
 const CJK_PRIMARY_FONT_FILES: [&str; 3] = ["YuGothR.ttc", "YuGothM.ttc", "YuGothB.ttc"];
 const CJK_FALLBACK_FONT_FILES: [&str; 3] = ["meiryo.ttc", "meiryob.ttc", "msgothic.ttc"];
 
@@ -181,6 +206,9 @@ pub struct HudFonts {
     cjk_loaded: bool,
     sans_serif_family: String,
     loaded_families: HashSet<String>,
+    /// `SEMIBOLD`, or `MEDIUM` when the UI family has no 600 face (e.g. Arch `noto-fonts`),
+    /// so Semibold never collapses into Bold.
+    semibold_weight: Weight,
 }
 
 impl HudFonts {
@@ -222,20 +250,19 @@ impl HudFonts {
             }
         }
 
-        let sans_serif_family = if loaded_families.contains("Segoe UI") {
-            "Segoe UI".to_owned()
-        } else if loaded_families.contains("Arial") {
-            "Arial".to_owned()
-        } else if loaded_families.contains("Tahoma") {
-            "Tahoma".to_owned()
-        } else {
-            loaded_families
-                .iter()
-                .next()
-                .cloned()
-                .unwrap_or_else(|| "Segoe UI".to_owned())
-        };
+        let sans_serif_family = pick_sans_serif_family(&loaded_families);
         db.set_sans_serif_family(&sans_serif_family);
+        let family_has_weight = |w: fontdb::Weight| {
+            db.faces().any(|f| f.weight == w && f.families.iter().any(|(n, _)| *n == sans_serif_family))
+        };
+        // Only swap when a Medium face exists to take its place; otherwise keep SEMIBOLD.
+        let semibold_weight = if !family_has_weight(fontdb::Weight::SEMIBOLD)
+            && family_has_weight(fontdb::Weight::MEDIUM)
+        {
+            Weight::MEDIUM
+        } else {
+            Weight::SEMIBOLD
+        };
 
         let font_system = FontSystem::new_with_locale_and_db(locale, db);
         let swash_cache = SwashCache::new();
@@ -249,6 +276,7 @@ impl HudFonts {
             cjk_loaded,
             sans_serif_family,
             loaded_families,
+            semibold_weight,
         }
     }
 
@@ -291,7 +319,10 @@ impl HudFonts {
         };
         Attrs::new()
             .family(family)
-            .weight(style.weight.to_cosmic_weight())
+            .weight(match style.weight {
+                FontWeightRole::Semibold => self.semibold_weight,
+                other => other.to_cosmic_weight(),
+            })
             .style(Style::Normal)
             .color(Color::rgba(
                 style.color[0],
@@ -986,6 +1017,16 @@ mod tests {
         (count, bounds)
     }
 
+    #[test]
+    fn sans_serif_preference_prefers_ui_fonts_over_script_fonts() {
+        let set = |names: &[&str]| names.iter().map(|s| (*s).to_owned()).collect::<HashSet<_>>();
+        assert_eq!(pick_sans_serif_family(&set(&["Noto Sans Khmer", "Noto Sans", "Arial"])), "Arial");
+        assert_eq!(pick_sans_serif_family(&set(&["Noto Sans Khmer", "DejaVu Sans"])), "DejaVu Sans");
+        assert_eq!(pick_sans_serif_family(&set(&["Zeta", "Alpha"])), "Alpha");
+        assert_eq!(pick_sans_serif_family(&HashSet::new()), "Segoe UI");
+    }
+
+    #[cfg(windows)]
     #[test]
     fn targeted_windows_font_load_avoids_system_scan() {
         let fonts = HudFonts::new();

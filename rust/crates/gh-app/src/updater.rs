@@ -15,13 +15,16 @@
 //!   immediately before invoking `ShellExecuteW` (TOCTOU defense).
 
 use crate::state::AppState;
+#[cfg(windows)]
+use gh_core::atomic_io::open_file_no_follow_locked_read;
 use gh_core::atomic_io::{
     create_dir_all_no_reparse, ensure_no_reparse_in_path, is_reparse_or_symlink,
-    open_file_no_follow_locked_read, open_file_no_follow_read, write_json_atomic,
+    open_file_no_follow_read, write_json_atomic,
 };
 use gh_core::config::VALID_APP_UPDATE_MODES;
 use gh_core::i18n::{get_language, t};
 use gh_core::paths::RuntimeMode;
+#[cfg(windows)]
 use gh_core::sha256::sha256_reader;
 use gh_core::{APP_VERSION, CoreError, CoreResult};
 use gh_hud::toast::ToastKind;
@@ -34,11 +37,15 @@ use gh_net::update_check::{
     is_allowed_release_page_url_for_repo, is_newer_version, is_safe_installer_filename,
     sha256_hex_ct_eq,
 };
+#[cfg(windows)]
 use gh_win32::authenticode::verify_installer_handle_against_current_exe;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::{Read, Seek};
+use std::io::Read;
+#[cfg(windows)]
+use std::io::Seek;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -46,8 +53,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
+#[cfg(windows)]
 use windows::Win32::UI::Shell::ShellExecuteW;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+#[cfg(windows)]
 use windows::core::{PCWSTR, w};
 
 /// Maximum automatic install retries per target version before requiring manual action.
@@ -296,7 +306,7 @@ impl AppUpdater {
         self.phase_cv.notify_all();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fn wait_for_inner<F: FnMut(&UpdaterInner) -> bool>(&self, timeout: Duration, mut pred: F) -> bool {
         let deadline = Instant::now() + timeout;
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -739,14 +749,50 @@ pub fn build_inno_update_args(lang: &str, trigger: InstallTrigger) -> String {
     build_inno_update_arg_list(lang, trigger).join(" ")
 }
 
+#[cfg(windows)]
 fn system32_dir() -> PathBuf {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
     PathBuf::from(root).join("System32")
 }
 
+/// Linux has no Authenticode, so a downloaded installer is never treated as verified.
+#[cfg(not(windows))]
+fn verify_verified_installer_locked(
+    _path: &Path,
+    _expected_sha256: &str,
+) -> Result<std::fs::File, String> {
+    Err("app self-update installers are Windows-only".to_owned())
+}
+
+/// Linux builds never launch the Windows Inno Setup installer.
+#[cfg(not(windows))]
+fn spawn_verified_installer_exe(
+    _verified: &VerifiedInstaller,
+    _lang: &str,
+    _trigger: InstallTrigger,
+) -> Result<(), String> {
+    Err("app self-update is not supported on Linux".to_owned())
+}
+
+#[cfg(not(windows))]
+fn open_https_url_in_browser(url: &str, repo: &str) -> Result<(), String> {
+    if !is_allowed_release_page_url_for_repo(url, repo, false) {
+        return Err(format!("refused to open untrusted GitHub release URL: {url}"));
+    }
+    Command::new("xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("failed to open browser URL: {e}"))
+}
+
 /// Locks `path` (`FILE_SHARE_READ`, non-reparse), re-computes its SHA-256 over the open handle,
 /// rewinds, and verifies Authenticode via `WINTRUST_FILE_INFO.hFile` so the same verified image
 /// stays immutable through hand-off to process creation or UAC elevation.
+#[cfg(windows)]
 fn verify_verified_installer_locked(
     path: &Path,
     expected_sha256: &str,
@@ -769,6 +815,7 @@ fn verify_verified_installer_locked(
 }
 
 /// Validates a verified installer on disk (locked handle SHA-256 + Authenticode) and launches Inno Setup.
+#[cfg(windows)]
 fn spawn_verified_installer_exe(
     verified: &VerifiedInstaller,
     lang: &str,
@@ -845,6 +892,7 @@ fn spawn_verified_installer_exe(
     Ok(())
 }
 
+#[cfg(windows)]
 fn open_https_url_in_browser(url: &str, repo: &str) -> Result<(), String> {
     if !is_allowed_release_page_url_for_repo(url, repo, false) {
         return Err(format!("refused to open untrusted GitHub release URL: {url}"));
@@ -869,6 +917,10 @@ fn open_https_url_in_browser(url: &str, repo: &str) -> Result<(), String> {
 
 impl AppState {
     fn current_app_update_mode(&self) -> String {
+        // Linux builds are not published as upstream releases; never check or download them.
+        if cfg!(not(windows)) {
+            return "off".to_owned();
+        }
         self.config
             .read()
             .expect("config lock poisoned")
@@ -2138,7 +2190,8 @@ fn find_cached_verified_installer(
     None
 }
 
-#[cfg(test)]
+// Builds PE installers and checks Authenticode / Inno Setup hand-off (Windows-only).
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use crate::state::make_test_state_with_db;

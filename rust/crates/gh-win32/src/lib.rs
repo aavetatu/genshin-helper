@@ -3,6 +3,8 @@
 //! analysis, UIPI/borderless settings, in-process WinRT OCR, tray, PCM audio, and switcher.
 //!
 //! Acyclic dependency: depends ONLY on `gh-core`.
+//! Off Windows this crate is empty; consumers use `gh-linux` (same module paths) instead.
+#![cfg(windows)]
 
 pub mod audio;
 pub mod authenticode;

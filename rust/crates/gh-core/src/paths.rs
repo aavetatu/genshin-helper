@@ -428,6 +428,8 @@ mod tests {
         }
     }
 
+    // Windows path literals (`X:\\...`) only split into components on Windows.
+    #[cfg(windows)]
     #[test]
     fn dev_mode_via_env_override() {
         let env = PathEnv {
@@ -533,9 +535,11 @@ mod tests {
         let env = PathEnv {
             appdata: Some(PathBuf::from(r"X:\Roaming")),
             localappdata: Some(PathBuf::from(r"X:\Local")),
-            exe_path: Some(PathBuf::from(
-                r"X:\CargoTarget\Genshin-Helper\debug\deps\gh_core.exe",
-            )),
+            exe_path: Some(
+                ["X:", "CargoTarget", "Genshin-Helper", "debug", "deps", "gh_core.exe"]
+                    .iter()
+                    .collect(),
+            ),
             cwd: Some(repo.clone()),
             ..PathEnv::default()
         };
@@ -562,6 +566,7 @@ mod tests {
         let env = PathEnv {
             appdata: Some(base.join("roaming")),
             localappdata: Some(base.join("local")),
+            xdg_data_home: Some(base.join("xdg")),
             dev_root_env: Some(dev_root.clone()),
             data_dir_env: Some(custom_data.clone()),
             ..PathEnv::default()
@@ -569,10 +574,11 @@ mod tests {
 
         let paths = AppPaths::resolve_with(&env);
         assert_eq!(paths.data_dir, custom_data);
-        assert_eq!(
-            paths.cache_dir,
-            base.join("local").join("GenshinHelper").join("cache")
-        );
+        #[cfg(windows)]
+        let expected_cache = base.join("local").join("GenshinHelper").join("cache");
+        #[cfg(not(windows))]
+        let expected_cache = base.join("xdg").join("genshin-helper").join("cache");
+        assert_eq!(paths.cache_dir, expected_cache);
         // Prefers dev_data_dir when file exists there
         assert_eq!(
             paths.resolve_data_asset("multimap_v4.json"),

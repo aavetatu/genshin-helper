@@ -1,6 +1,10 @@
 //! Core application runtime library for `GenshinHelper`, shared between the production
 //! `GenshinHelper.exe` binary and the dev-only `gh-sim` deterministic replay harness.
 
+// Linux provides the gh-win32 module paths from gh-linux, so `gh_win32::...` resolves on both.
+#[cfg(target_os = "linux")]
+extern crate gh_linux as gh_win32;
+
 /// Crate version exported at compile time by `gh-app/build.rs`.
 pub const BUILD_APP_VERSION: &str = env!("GH_APP_VERSION");
 /// Full git HEAD commit SHA exported at compile time by `gh-app/build.rs` (or `"unknown"`).

@@ -7052,6 +7052,8 @@ mod tests {
 
     static STATE_TEST_SEQ: AtomicUsize = AtomicUsize::new(0);
 
+    // Linux hotkeys do not validate key names until the XGrabKey backend lands.
+    #[cfg(windows)]
     #[test]
     fn set_hotkeys_rebinding_kb_to_mouse_under_read_contention_does_not_deadlock() {
         let seq = STATE_TEST_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -8527,6 +8529,8 @@ mod tests {
         assert!(status_hy["next_section_start"].is_null());
     }
 
+    // controller input is Windows-only for now.
+    #[cfg(windows)]
     #[test]
     fn set_gamepad_record_and_conflicts_roundtrip() {
         static GP_SEQ: std::sync::atomic::AtomicUsize =

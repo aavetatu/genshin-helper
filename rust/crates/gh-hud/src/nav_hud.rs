@@ -28,8 +28,7 @@ use tiny_skia::{
     FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap,
     PixmapMut, PixmapPaint, PremultipliedColorU8, Stroke, Transform,
 };
-use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_APP};
+use gh_core::WM_APP;
 
 // ---------------------------------------------------------------------------
 // Public Constants
@@ -4692,10 +4691,7 @@ impl NavHandler {
         let Some(rect) = self.last_hud_screen_rect else {
             return false;
         };
-        let mut pt = POINT::default();
-        // SAFETY: `GetCursorPos` writes cursor screen coordinates into a valid stack `POINT`.
-        let ok = unsafe { GetCursorPos(&mut pt).is_ok() };
-        ok && point_in_rect(pt.x, pt.y, rect)
+        WindowFinder::cursor_screen_pos().is_some_and(|(x, y)| point_in_rect(x, y, rect))
     }
 
     fn set_render_timer(&mut self, ctx: &LayeredWindowCtx<'_>, interval_ms: u32) {
@@ -5161,16 +5157,8 @@ impl LayeredHandler for NavHandler {
             WM_APP_CLOSE => {
                 self.set_render_timer(ctx, 0);
                 self.stop_guide_anim(ctx);
-                // SAFETY: Valid HWND on owning UI thread; post asynchronously so `layered_wnd_proc`
-                // finishes releasing `&mut self` / `&mut WindowState` before `DestroyWindow` runs.
-                unsafe {
-                    let _ = PostMessageW(
-                        Some(ctx.hwnd()),
-                        crate::layered::WM_APP_HOST_CLOSE,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
-                }
+                // Post asynchronously so the host finishes releasing `&mut self` before destroying.
+                let _ = ctx.post_message(crate::layered::WM_APP_HOST_CLOSE, 0, 0);
                 Some(0)
             }
             _ => None,
@@ -5535,7 +5523,7 @@ impl NavMiniHud {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fn hide_ack_seq(&self) -> u64 {
         self.shared
             .lock()
@@ -6000,7 +5988,8 @@ fn _unix_ms() -> u128 {
 // Comprehensive Deterministic Headless & Off-screen Win32 Tests
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
+// Exercises real Win32 windows (HWND styles, GDI counters, display affinity).
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use crate::layered::{
