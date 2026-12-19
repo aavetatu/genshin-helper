@@ -11,6 +11,9 @@
 //! - Restricts candidate URL hosts strictly to official HoYoverse / miHoYo
 //!   domains and retains only allowlisted gacha query parameters, preserving
 //!   exact raw percent-encoding (`%2B`, `%2F`, `%3D`) verbatim.
+//!
+//! Also compiled into `gh-linux` (via `#[path]`): there the running game is found through
+//! `/proc/<pid>/maps` (Wine maps the `.exe` from its Unix path) and files open with `O_NOFOLLOW`.
 
 use gh_core::atomic_io::{ensure_no_reparse_in_path, is_reparse_or_symlink};
 use gh_core::sha256::sha256_hex;
@@ -18,24 +21,34 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
+#[cfg(windows)]
 use std::mem::size_of;
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
+#[cfg(not(windows))]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+#[cfg(windows)]
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+#[cfg(windows)]
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+#[cfg(windows)]
 use windows::core::PWSTR;
 
 pub const MAX_LOG_READ_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_CACHE_DATA2_BYTES: usize = 64 * 1024 * 1024;
+#[cfg(windows)]
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const MAX_CANDIDATES: usize = 16;
 const MAX_URL_SCAN_BYTES: usize = 8192;
+#[cfg(windows)]
 const FILE_SHARE_ALL: u32 = 0x0000_0007;
 
 const ALLOWLISTED_QUERY_KEYS: &[&str] = &[
@@ -184,11 +197,14 @@ pub fn read_file_shared_bounded(path: &Path, max_bytes: usize) -> std::io::Resul
         ));
     }
 
+    #[cfg(windows)]
     let mut file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_ALL)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
+    #[cfg(not(windows))]
+    let mut file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
 
     ensure_no_reparse_in_path(path).map_err(|e| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
@@ -232,6 +248,7 @@ fn is_safe_local_dir_no_reparse(dir: &Path) -> bool {
     fs::symlink_metadata(dir).is_ok_and(|m| !is_reparse_or_symlink(&m) && m.is_dir())
 }
 
+#[cfg(windows)]
 fn is_trusted_running_genshin_exe(exe_path: &Path) -> bool {
     if is_unc_like_path(exe_path) || ensure_no_reparse_in_path(exe_path).is_err() {
         return false;
@@ -325,6 +342,41 @@ pub fn parse_data_dir_from_log_text(text: &str) -> Option<(GameEdition, PathBuf)
     None
 }
 
+/// Linux: the game runs under Wine, which memory-maps the `.exe` from its Unix path, so
+/// `/proc/<pid>/maps` of our own processes names the install folder. There is no Authenticode
+/// check; the extracted URL is still restricted to official HoYoverse hosts.
+#[cfg(not(windows))]
+fn find_running_genshin_data_dirs() -> Vec<(GameEdition, PathBuf)> {
+    let mut out = Vec::new();
+    let Ok(procs) = fs::read_dir("/proc") else {
+        return out;
+    };
+    for entry in procs.flatten() {
+        if !entry.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        // Other users' maps are unreadable, which keeps the scan to our own processes.
+        let Ok(maps) = fs::read_to_string(entry.path().join("maps")) else {
+            continue;
+        };
+        for exe_path in maps.lines().filter_map(|l| l.find('/').map(|i| Path::new(&l[i..]))) {
+            let target = match exe_path.file_name().and_then(|n| n.to_str()).map(str::to_ascii_lowercase) {
+                Some(n) if n == "genshinimpact.exe" => (GameEdition::Global, "GenshinImpact_Data"),
+                Some(n) if n == "yuanshen.exe" => (GameEdition::China, "YuanShen_Data"),
+                _ => continue,
+            };
+            if let Some(data_dir) = exe_path.parent().map(|p| p.join(target.1))
+                && is_safe_local_dir_no_reparse(&data_dir)
+                && !out.iter().any(|(_, d)| *d == data_dir)
+            {
+                out.push((target.0, data_dir));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
 fn find_running_genshin_data_dirs() -> Vec<(GameEdition, PathBuf)> {
     let mut out = Vec::new();
     // SAFETY: Snapshot of current system processes, always closed before returning.
@@ -440,6 +492,9 @@ pub fn discover_game_data_dirs(preferred: Option<GameEdition>) -> Vec<(GameEditi
     }
 
     // 2. HoYoPlay HKCU registry paths
+    // shortcut: on Linux only a running game is found; reading the Wine prefix's registry
+    // (user.reg) would also cover a closed game, if that turns out to be needed.
+    #[cfg(windows)]
     for (is_china, install_dir) in crate::game_settings::find_all_genshin_install_dirs() {
         if is_china {
             push_unique_data_dir(
@@ -854,6 +909,8 @@ mod tests {
         assert!(cands.is_empty(), "all SSRF / non-gacha URLs must be rejected");
     }
 
+    // Drive-letter paths only parse as absolute on Windows; Linux never reads output_log.txt.
+    #[cfg(windows)]
     #[test]
     fn log_parser_accepts_drive_paths_and_rejects_unc_and_traversal() {
         let valid_log = "Loading from D:/Games/Genshin Impact/Genshin Impact Game/GenshinImpact_Data/Managed\n";
@@ -905,6 +962,24 @@ mod tests {
         assert_eq!(parse_server_hint_edition(Some("auto")), None);
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn bounded_read_and_dir_checks_refuse_symlinks() {
+        let root = unique_tmp_dir("symlink_guard");
+        let real = root.join("real");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("data_2"), b"x").unwrap();
+        std::os::unix::fs::symlink(&real, root.join("link")).unwrap();
+        std::os::unix::fs::symlink(real.join("data_2"), root.join("file_link")).unwrap();
+        assert!(read_file_shared_bounded(&real.join("data_2"), 16).is_ok());
+        assert!(read_file_shared_bounded(&root.join("link").join("data_2"), 16).is_err());
+        assert!(read_file_shared_bounded(&root.join("file_link"), 16).is_err());
+        assert!(is_safe_local_dir_no_reparse(&real));
+        assert!(!is_safe_local_dir_no_reparse(&root.join("link")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn wish_cache_rejects_unc_unsigned_exe_and_ancestor_junctions() {
         assert!(is_unc_like_path(Path::new(r"\\attacker\share\data_2")));

@@ -3694,8 +3694,6 @@ mod tests {
     #[allow(dead_code)]
     fn _ensure_diag_import(_: &DiagnosticManager) {}
 
-    // wish-cache import is Windows-only until Wine-prefix discovery lands.
-    #[cfg(windows)]
     #[test]
     fn on_wish_url_returns_sanitized_metadata_and_never_leaks_paths() {
         let tmp_root = std::env::temp_dir().join(format!(
@@ -3790,8 +3788,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_root);
     }
 
-    // wish-cache import is Windows-only until Wine-prefix discovery lands.
-    #[cfg(windows)]
     #[test]
     fn on_wish_url_short_circuits_on_network_error() {
         let tmp_root = std::env::temp_dir().join(format!(
@@ -3853,8 +3849,6 @@ https://gs.hoyoverse.com/gacha?auth_appid=webview_gacha&authkey=TESTKEY333333333
         let _ = std::fs::remove_dir_all(&tmp_root);
     }
 
-    // chimes have no Linux audio sink yet.
-    #[cfg(windows)]
     #[test]
     fn on_set_audio_patches_cues_and_suppresses_map_sync_chime_only() {
         let seq_id = CB_TEST_SEQ.fetch_add(1, Ordering::Relaxed);

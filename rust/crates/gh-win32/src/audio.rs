@@ -1,11 +1,14 @@
 //! Synthesized 44.1 kHz PCM WAV headphone-safe audio chimes via `PlaySoundW(SND_MEMORY)` (`src/single_monitor.py`).
+//! Also compiled into `gh-linux` (via `#[path]`), where the WAV is piped to PipeWire's `pw-play`.
 
 use gh_core::config::{AudioCue, AudioCuesConfig};
 use std::collections::{HashMap, VecDeque};
 use std::f64::consts::PI;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
+#[cfg(windows)]
 use windows::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT};
+#[cfg(windows)]
 use windows::core::PCWSTR;
 
 pub const SAMPLE_RATE: u32 = 44_100;
@@ -215,6 +218,7 @@ pub fn synthesize_chime_wav(kind: &str, volume: i32) -> Vec<u8> {
 
 pub type AudioSink = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
+#[cfg(windows)]
 fn winmm_play_wav_sync(wav_bytes: &[u8]) {
     if cfg!(test) || wav_bytes.is_empty() || crate::runtime::is_audio_muted_env() {
         return;
@@ -227,6 +231,33 @@ fn winmm_play_wav_sync(wav_bytes: &[u8]) {
             None,
             SND_MEMORY | SND_NODEFAULT,
         );
+    }
+}
+
+/// Plays an in-memory WAV and waits for it to finish, through the first available player
+/// (PipeWire, then PulseAudio, then ALSA).
+#[cfg(not(windows))]
+fn winmm_play_wav_sync(wav_bytes: &[u8]) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    if cfg!(test) || wav_bytes.is_empty() || crate::runtime::is_audio_muted_env() {
+        return;
+    }
+    for (player, args) in [("pw-play", &["-"][..]), ("paplay", &[][..]), ("aplay", &["-q"][..])] {
+        let Ok(mut child) = Command::new(player)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            continue;
+        };
+        let wrote = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(wav_bytes).is_ok());
+        let ok = child.wait().is_ok_and(|s| s.success());
+        if wrote && ok {
+            return;
+        }
     }
 }
 
