@@ -382,10 +382,9 @@ impl LayeredWindowCtx<'_> {
     }
 
     pub fn hide_and_release_surface(&mut self) {
-        *self.inner.frame.borrow_mut() = Frame {
-            realloc_count: self.inner.frame.borrow().realloc_count,
-            ..Frame::default()
-        };
+        let mut f = self.inner.frame.borrow_mut();
+        *f = Frame { realloc_count: f.realloc_count, ..Frame::default() };
+        drop(f);
         self.inner.visible.set(false);
         self.sync_shared_flags();
     }
@@ -789,5 +788,39 @@ mod tests {
         }
         assert!(flag.load(Ordering::SeqCst), "short buffer must be rejected");
         assert!(!host.is_visible());
+    }
+
+    #[test]
+    fn every_present_and_hide_call_runs_on_the_ui_thread() {
+        // Drives each frame/visibility API once, so a RefCell double-borrow panics here
+        // instead of aborting the app (hide_and_release_surface once did).
+        let host = LayeredWindowHost::new(LayeredWindowConfig::default());
+        struct All(Arc<AtomicBool>);
+        impl LayeredHandler for All {
+            fn on_app_message(&mut self, ctx: &mut LayeredWindowCtx<'_>, _m: u32, _w: usize, _l: isize) -> Option<isize> {
+                ctx.present_premultiplied_rgba(0, 0, 2, 2, &[255; 16], 255, false).unwrap();
+                ctx.present_straight_rgba(0, 0, 2, 1, &[255; 8], 200, true).unwrap();
+                assert!(ctx.present_alpha(128));
+                assert!(ctx.present_position(5, 5, 255));
+                ctx.set_edit_mode(true);
+                ctx.hide();
+                ctx.hide_and_release_surface();
+                assert_eq!(ctx.surface_size(), (0, 0));
+                assert_eq!(ctx.surface_realloc_count(), 2);
+                assert!(!ctx.present_alpha(255), "released surface has no frame");
+                self.0.store(true, Ordering::SeqCst);
+                Some(0)
+            }
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        let f2 = flag.clone();
+        host.ensure_started(move || All(f2)).unwrap();
+        assert!(host.post_message(WM_APP + 3, 0, 0));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !flag.load(Ordering::SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(flag.load(Ordering::SeqCst), "UI thread must survive every call");
+        assert!(host.is_thread_running());
     }
 }

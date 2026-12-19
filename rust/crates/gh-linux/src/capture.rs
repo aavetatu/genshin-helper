@@ -106,15 +106,15 @@ impl WindowFinder {
     pub fn is_foreground_map_browser(_preferred_provider: Option<&str>) -> bool {
         false
     }
-    // shortcut: "visible" means mapped and not minimized; a Wayland window covering the game is
-    // invisible to X11. Fine on a tiling compositor with the game fullscreen on its own monitor.
+    /// Linux keeps the HUD only while the game has focus. Windows also keeps it beside a
+    /// non-covering window, but X11 cannot see Wayland windows (browser, chat) to judge that.
     pub fn is_game_visible_unfocused(
         hwnd: isize,
         _game_rect: (i32, i32, i32, i32),
         _own_hwnds: &[isize],
         _keep_when_unfocused: bool,
     ) -> bool {
-        window_rect(hwnd).is_some()
+        Self::is_window_foreground(hwnd)
     }
     // shortcut: fixed 1920x1080 until monitor geometry comes from the display backend.
     pub fn get_screen_dimensions() -> (i32, i32) {
