@@ -148,10 +148,6 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@3823b5ea9591600c17b76a66e90cd604c935272c # cargo-nextest
 
-      # HUD font tests need a family with a Semibold weight; the runner only has DejaVu.
-      - name: Install Noto Sans
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-core
-
       - name: Run cargo clippy
         run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 
