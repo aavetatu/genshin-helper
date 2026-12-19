@@ -6,7 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 description = "Linux platform integration (same module paths as gh-win32)."
 
-[dependencies]
+# Empty crate off Linux (see lib.rs), so every dependency is Linux-only.
+[target.'cfg(target_os = "linux")'.dependencies]
 gh-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -3,6 +3,7 @@
 //!
 //! Modules marked `shortcut:` are inert placeholders until their Linux backend lands
 //! (X11 capture/window finding, layer-shell HUD, XGrabKey hotkeys, tray, audio).
+#![cfg(target_os = "linux")]
 
 pub mod audio;
 pub mod capture;
