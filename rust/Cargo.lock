@@ -718,6 +718,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "tracing",
  "x11rb",
 ]
 

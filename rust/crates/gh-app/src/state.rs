@@ -7052,8 +7052,6 @@ mod tests {
 
     static STATE_TEST_SEQ: AtomicUsize = AtomicUsize::new(0);
 
-    // Linux hotkeys do not validate key names until the XGrabKey backend lands.
-    #[cfg(windows)]
     #[test]
     fn set_hotkeys_rebinding_kb_to_mouse_under_read_contention_does_not_deadlock() {
         let seq = STATE_TEST_SEQ.fetch_add(1, Ordering::Relaxed);

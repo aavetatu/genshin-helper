@@ -10,6 +10,7 @@ pub mod game_settings;
 pub mod gamepad;
 pub mod hotkey;
 pub mod hotkey_conflicts;
+mod hotkey_parse;
 pub mod locale;
 pub mod peer_auth;
 pub mod runtime;
