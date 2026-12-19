@@ -35,3 +35,4 @@ gh-win32.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gh-linux.workspace = true
+smithay-client-toolkit = { version = "0.21.1", default-features = false }

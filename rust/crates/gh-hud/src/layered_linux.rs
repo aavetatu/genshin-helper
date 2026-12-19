@@ -1,9 +1,10 @@
 //! Linux counterpart of `layered.rs`: same public API, same UI-thread model (posted app
 //! messages, timers, handler callbacks, clean close), selected via `#[path]` in `lib.rs`.
 //!
-//! shortcut: frames are kept in memory but not shown until the Wayland layer-shell presenter
-//! lands; drag/resize edit mode has no pointer input yet.
+//! Frames are shown as Wayland layer-shell overlays (`wayland_presenter`); without a Wayland
+//! session they are only kept in memory. Drag/resize edit mode has no pointer input yet.
 
+use crate::wayland_presenter::{FrameRef, Presenter};
 use crate::{HudError, HudResult};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -187,9 +188,19 @@ struct Frame {
     realloc_count: usize,
 }
 
+/// Wayland connection for one HUD window, opened on its first on-screen frame.
+enum PresenterSlot {
+    Untried,
+    Unavailable,
+    Ready(Box<Presenter>),
+}
+
 struct WindowInner {
     shared: Arc<HostShared>,
     frame: RefCell<Frame>,
+    presenter: RefCell<PresenterSlot>,
+    /// Frame, position, alpha or visibility changed since the presenter last showed it.
+    dirty: Cell<bool>,
     timers: RefCell<BTreeMap<usize, (Duration, Instant)>>,
     visible: Cell<bool>,
     edit_mode: Cell<bool>,
@@ -249,6 +260,7 @@ impl LayeredWindowCtx<'_> {
             let f = self.inner.frame.borrow();
             ((f.width, f.height), f.realloc_count)
         };
+        self.inner.dirty.set(true);
         let mut guard = self.inner.shared.state.lock().expect("layered host lock poisoned");
         guard.visible = self.inner.visible.get();
         guard.edit_mode = self.inner.edit_mode.get();
@@ -348,6 +360,7 @@ impl LayeredWindowCtx<'_> {
             return false;
         }
         f.alpha = global_alpha;
+        self.inner.dirty.set(true);
         true
     }
 
@@ -359,6 +372,7 @@ impl LayeredWindowCtx<'_> {
         }
         f.position = (x + ox, y + oy);
         f.alpha = global_alpha;
+        self.inner.dirty.set(true);
         true
     }
 
@@ -581,6 +595,8 @@ where
     let inner = WindowInner {
         shared: Arc::clone(&shared),
         frame: RefCell::new(Frame::default()),
+        presenter: RefCell::new(PresenterSlot::Untried),
+        dirty: Cell::new(false),
         timers: RefCell::new(BTreeMap::new()),
         visible: Cell::new(false),
         edit_mode: Cell::new(false),
@@ -623,8 +639,15 @@ fn run_event_loop<H: LayeredHandler>(
     rx: &mpsc::Receiver<PostedMsg>,
 ) {
     loop {
+        sync_presenter(inner, &shared_namespace(inner));
         let next_due = inner.timers.borrow().values().map(|(_, due)| *due).min();
-        let wait = next_due.map_or(Duration::from_secs(3600), |d| d.saturating_duration_since(Instant::now()));
+        // With a live surface, wake at least once a second to handle compositor events.
+        let idle = if matches!(*inner.presenter.borrow(), PresenterSlot::Ready(_)) {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_secs(3600)
+        };
+        let wait = next_due.map_or(idle, |d| d.saturating_duration_since(Instant::now()).min(idle));
         match rx.recv_timeout(wait) {
             Ok((WM_APP_HOST_CLOSE, _, _)) | Err(RecvTimeoutError::Disconnected) => return,
             Ok((WM_APP_CAPTURE_AFFINITY, _, _)) => {
@@ -654,6 +677,42 @@ fn run_event_loop<H: LayeredHandler>(
             let mut ctx = LayeredWindowCtx { hwnd, inner };
             handler.on_timer(&mut ctx, id);
         }
+    }
+}
+
+fn shared_namespace(inner: &WindowInner) -> String {
+    format!("genshin-helper-{}", inner.shared.config.thread_name.to_ascii_lowercase())
+}
+
+/// Pushes the current frame (or its absence) to the Wayland surface, or just handles events.
+fn sync_presenter(inner: &WindowInner, namespace: &str) {
+    if !inner.dirty.replace(false) {
+        if let PresenterSlot::Ready(p) = &mut *inner.presenter.borrow_mut() {
+            p.dispatch();
+        }
+        return;
+    }
+    let frame = inner.frame.borrow();
+    let showing = inner.visible.get() && !frame.pm_rgba.is_empty();
+    let mut slot = inner.presenter.borrow_mut();
+    // Unit tests of this crate never open overlays on the developer's screen.
+    if showing && matches!(*slot, PresenterSlot::Untried) && !cfg!(test) {
+        *slot = match Presenter::connect(namespace) {
+            Some(p) => PresenterSlot::Ready(Box::new(p)),
+            None => PresenterSlot::Unavailable,
+        };
+    }
+    let PresenterSlot::Ready(p) = &mut *slot else { return };
+    if showing {
+        p.show(&FrameRef {
+            width: frame.width,
+            height: frame.height,
+            pm_rgba: &frame.pm_rgba,
+            position: frame.position,
+            alpha: frame.alpha,
+        });
+    } else {
+        p.hide();
     }
 }
 
