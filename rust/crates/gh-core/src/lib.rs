@@ -10,6 +10,8 @@ pub mod cross_map_import;
 pub mod frame;
 pub mod gamepad;
 pub mod i18n;
+#[cfg(target_os = "linux")]
+pub mod linux_procnet;
 pub mod map_bridge;
 pub mod multimap;
 pub mod nav_controller;

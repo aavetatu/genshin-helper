@@ -2068,7 +2068,7 @@ fn resolve_loopback_peer_pid(peer_addr: SocketAddr, expected_server_port: u16) -
 
 #[cfg(target_os = "linux")]
 fn resolve_loopback_peer_pid(peer_addr: SocketAddr, expected_server_port: u16) -> Option<u32> {
-    crate::linux_peer::resolve_loopback_peer_pid(peer_addr, expected_server_port)
+    gh_core::linux_procnet::resolve_loopback_peer_pid(peer_addr, expected_server_port)
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

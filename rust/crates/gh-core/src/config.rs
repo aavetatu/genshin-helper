@@ -483,8 +483,9 @@ impl Default for AppConfig {
             radar_opacity: DEFAULT_RADAR_OPACITY,
             lan_companion_enabled: false,
             lan_companion_port: crate::DEFAULT_LAN_PORT,
-            app_update_mode: "notify".to_owned(),
-            auto_check_app_updates: true,
+            // Matches `normalize`: Linux builds never self-update.
+            app_update_mode: if cfg!(windows) { "notify" } else { "off" }.to_owned(),
+            auto_check_app_updates: cfg!(windows),
             route_auto_pass_farm: false,
             route_auto_detour_nearby: false,
             show_marker_links: true,
@@ -791,7 +792,10 @@ impl AppConfig {
         }
 
         let app_upd = self.app_update_mode.trim().to_ascii_lowercase();
-        self.app_update_mode = if VALID_APP_UPDATE_MODES.contains(&app_upd.as_str()) {
+        // Linux builds are not upstream releases (installers are Windows-only), so never self-update.
+        self.app_update_mode = if cfg!(not(windows)) {
+            "off".to_owned()
+        } else if VALID_APP_UPDATE_MODES.contains(&app_upd.as_str()) {
             app_upd
         } else if self.auto_check_app_updates {
             "notify".to_owned()
@@ -1114,8 +1118,8 @@ mod tests {
         assert_eq!(cfg.hoyolab_sync.rpc_map_version, "4.5");
         assert_eq!(cfg.hoyolab_sync.probe_id_range, [1, 80]);
         assert_eq!(cfg.hoyolab_sync.auto_update_mode, "auto_download");
-        assert_eq!(cfg.app_update_mode, "notify");
-        assert!(cfg.auto_check_app_updates);
+        assert_eq!(cfg.app_update_mode, if cfg!(windows) { "notify" } else { "off" });
+        assert_eq!(cfg.auto_check_app_updates, cfg!(windows));
         assert_eq!(cfg.hoyolab_sync.priority_for_map(40), 2);
         assert_eq!(cfg.hoyolab_sync.priority_for_map(99), 149);
     }

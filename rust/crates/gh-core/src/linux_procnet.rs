@@ -1,18 +1,19 @@
-//! Linux loopback peer PID resolution for `sync_server` (Windows uses `GetExtendedTcpTable`).
+//! Linux loopback socket ownership from `/proc/net/tcp{,6}` (Windows uses `GetExtendedTcpTable`).
 //!
-//! Finds the ESTABLISHED socket whose local end is the client `peer_addr` and whose remote end
-//! is our server port in `/proc/net/tcp{,6}`. A socket owned by another uid returns `None` so
-//! the caller fails closed; otherwise the owning PID is found among our own processes' fds.
+//! `sync_server` resolves which process opened a client connection, and the native host checks
+//! who is listening on the sync port. A socket owned by another uid returns `None` so callers
+//! fail closed; otherwise the owning PID is found among our own processes' fds.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 const TCP_ESTABLISHED: &str = "01";
+const TCP_LISTEN: &str = "0A";
 
 #[derive(Debug, PartialEq, Eq)]
 struct TcpRow {
     local: SocketAddr,
     remote: SocketAddr,
-    established: bool,
+    state: String,
     uid: u32,
     inode: u64,
 }
@@ -47,7 +48,7 @@ fn parse_tcp_row(line: &str) -> Option<TcpRow> {
     Some(TcpRow {
         local: parse_hex_addr(f[1])?,
         remote: parse_hex_addr(f[2])?,
-        established: f[3] == TCP_ESTABLISHED,
+        state: f[3].to_owned(),
         uid: f[7].parse().ok()?,
         inode: f[9].parse().ok()?,
     })
@@ -63,7 +64,7 @@ fn same_ip(a: IpAddr, b: IpAddr) -> bool {
 
 fn find_socket(table: &str, peer_addr: SocketAddr, server_port: u16) -> Option<TcpRow> {
     table.lines().skip(1).filter_map(parse_tcp_row).find(|r| {
-        r.established
+        r.state == TCP_ESTABLISHED
             && r.local.port() == peer_addr.port()
             && same_ip(r.local.ip(), peer_addr.ip())
             && (server_port == 0 || r.remote.port() == server_port)
@@ -96,7 +97,38 @@ fn pid_owning_inode(inode: u64) -> Option<u32> {
     None
 }
 
-pub(crate) fn resolve_loopback_peer_pid(peer_addr: SocketAddr, server_port: u16) -> Option<u32> {
+/// PID of the process listening on `port` for loopback clients (bound to loopback or any).
+///
+/// Returns `None` if any such listener belongs to another uid, so a socket squatted by another
+/// account is never trusted.
+pub fn loopback_listener_pid(port: u16) -> Option<u32> {
+    let euid = current_euid()?;
+    let mut inode = None;
+    for table_path in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let Ok(table) = std::fs::read_to_string(table_path) else {
+            continue;
+        };
+        for row in find_listeners(&table, port) {
+            if row.uid != euid {
+                return None;
+            }
+            inode.get_or_insert(row.inode);
+        }
+    }
+    pid_owning_inode(inode?)
+}
+
+fn find_listeners(table: &str, port: u16) -> impl Iterator<Item = TcpRow> + '_ {
+    table.lines().skip(1).filter_map(parse_tcp_row).filter(move |r| {
+        r.state == TCP_LISTEN
+            && r.local.port() == port
+            && (r.local.ip().is_loopback() || r.local.ip().is_unspecified())
+            && r.inode != 0
+    })
+}
+
+/// PID of the local process that opened the client end `peer_addr` of a connection to `server_port`.
+pub fn resolve_loopback_peer_pid(peer_addr: SocketAddr, server_port: u16) -> Option<u32> {
     let table_path = if peer_addr.is_ipv4() { "/proc/net/tcp" } else { "/proc/net/tcp6" };
     let table = std::fs::read_to_string(table_path).ok()?;
     let row = find_socket(&table, peer_addr, server_port)?;
@@ -123,6 +155,11 @@ mod tests {
         let other: SocketAddr = "127.0.0.1:54322".parse().unwrap();
         assert!(find_socket(table, other, 8765).is_none(), "wrong client port");
 
+        let listeners: Vec<_> = find_listeners(table, 8765).collect();
+        assert_eq!(listeners.len(), 1);
+        assert_eq!(listeners[0].inode, 111);
+        assert_eq!(find_listeners(table, 54321).count(), 0, "client port is not a listener");
+
         let v6 = parse_hex_addr("00000000000000000000000001000000:223D").unwrap();
         assert_eq!(v6, "[::1]:8765".parse::<SocketAddr>().unwrap());
     }
@@ -136,5 +173,6 @@ mod tests {
         assert_eq!(peer, client.local_addr().unwrap());
         assert_eq!(resolve_loopback_peer_pid(peer, server_port), Some(std::process::id()));
         assert_eq!(resolve_loopback_peer_pid(peer, server_port.wrapping_add(1)), None);
+        assert_eq!(loopback_listener_pid(server_port), Some(std::process::id()));
     }
 }

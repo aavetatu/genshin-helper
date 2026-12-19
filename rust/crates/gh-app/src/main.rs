@@ -152,6 +152,11 @@ fn should_auto_elevate(args: &CliArgs, env_no_elevate: bool, is_elevated: bool) 
     !is_elevated && !args.no_elevate && !args.no_tray && !args.sync_data && !env_no_elevate
 }
 
+#[cfg(windows)]
+const HOST_EXE_NAME: &str = "GenshinHelperHost.exe";
+#[cfg(not(windows))]
+const HOST_EXE_NAME: &str = "GenshinHelperHost";
+
 #[cfg(not(windows))]
 fn open_shell_target(target: &str) {
     let _ = std::process::Command::new("xdg-open")
@@ -349,7 +354,7 @@ async fn async_main() {
     let server_is_elevated = gh_win32::game_settings::is_process_elevated();
     let expected_host_exe = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("GenshinHelperHost.exe")))
+        .and_then(|p| p.parent().map(|d| d.join(HOST_EXE_NAME)))
         .map(|p| std::fs::canonicalize(&p).unwrap_or(p));
     let peer_cache = Arc::new(Mutex::new(PeerInspectorCache::new(
         64,
@@ -379,7 +384,7 @@ async fn async_main() {
             (Some(peer_exe), None) => peer_exe
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("GenshinHelperHost.exe")),
+                .is_some_and(|n| n.eq_ignore_ascii_case(HOST_EXE_NAME)),
             (None, _) => false,
         };
         let verdict = gh_net::sync_server::LoopbackPeerVerdict {

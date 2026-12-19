@@ -16,6 +16,10 @@ use std::time::{Duration, Instant};
 use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
+const SERVER_EXE_NAME: &str = "GenshinHelper.exe";
+#[cfg(not(windows))]
+const SERVER_EXE_NAME: &str = "GenshinHelper";
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -427,34 +431,52 @@ mod win32_peer {
             return false;
         }
         let peer_exe = PathBuf::from(String::from_utf16_lossy(&path_buf[..path_len as usize]));
-        let filename_ok = peer_exe
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case("GenshinHelper.exe"));
-        if !filename_ok {
-            return false;
-        }
-
-        let expected_exe = env.server_exe_override.clone().or_else(|| {
-            env.current_exe
-                .as_ref()
-                .and_then(|p| p.parent())
-                .map(|dir| dir.join("GenshinHelper.exe"))
-        });
-        if let Some(expected) = expected_exe
-            && expected.is_file()
-        {
-            if let (Ok(canon_peer), Ok(canon_expected)) =
-                (std::fs::canonicalize(&peer_exe), std::fs::canonicalize(&expected))
-            {
-                return canon_peer == canon_expected;
-            }
-            return peer_exe
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&expected.to_string_lossy());
-        }
-        true
+        super::peer_exe_is_expected_server(env, &peer_exe)
     }
+}
+
+/// The listener must be `GenshinHelper` and, when the sibling binary exists, that exact file.
+fn peer_exe_is_expected_server(env: &HostEnv, peer_exe: &Path) -> bool {
+    let filename_ok = peer_exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case(SERVER_EXE_NAME));
+    if !filename_ok {
+        return false;
+    }
+
+    let expected_exe = env.server_exe_override.clone().or_else(|| {
+        env.current_exe
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|dir| dir.join(SERVER_EXE_NAME))
+    });
+    if let Some(expected) = expected_exe
+        && expected.is_file()
+    {
+        if let (Ok(canon_peer), Ok(canon_expected)) =
+            (std::fs::canonicalize(peer_exe), std::fs::canonicalize(&expected))
+        {
+            return canon_peer == canon_expected;
+        }
+        return peer_exe
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&expected.to_string_lossy());
+    }
+    true
+}
+
+/// Same checks as the Windows path: the listener runs as our user and is the sibling server binary.
+#[cfg(target_os = "linux")]
+fn verify_listener_identity_linux(env: &HostEnv) -> bool {
+    let Some(listener_pid) = gh_core::linux_procnet::loopback_listener_pid(env.port) else {
+        return false;
+    };
+    if cfg!(test) && listener_pid == std::process::id() {
+        return true;
+    }
+    std::fs::read_link(format!("/proc/{listener_pid}/exe"))
+        .is_ok_and(|peer_exe| peer_exe_is_expected_server(env, &peer_exe))
 }
 
 fn verify_local_listener_peer(env: &HostEnv) -> bool {
@@ -462,7 +484,11 @@ fn verify_local_listener_peer(env: &HostEnv) -> bool {
     {
         win32_peer::verify_listener_identity(env)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        verify_listener_identity_linux(env)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = env;
         true
@@ -702,7 +728,7 @@ fn launch_desktop_app(env: &HostEnv) -> bool {
     if let Some(ref exe) = env.current_exe
         && let Some(dir) = exe.parent()
     {
-        candidates.push(dir.join("GenshinHelper.exe"));
+        candidates.push(dir.join(SERVER_EXE_NAME));
     }
 
     for exe_path in candidates {
@@ -739,6 +765,9 @@ fn spawn_detached_server(exe_path: &Path, port: u16) -> bool {
     }
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    // Own process group, so the server outlives the browser killing the host's group on disconnect.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     cmd.spawn().is_ok()
 }
 
