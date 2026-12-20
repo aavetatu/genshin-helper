@@ -1091,8 +1091,8 @@ mod tests {
     #[test]
     fn weight_roles_differentiate_regular_semibold_and_bold() {
         let mut fonts = HudFonts::new();
-        // Three roles need three faces; a UI font with only Regular and Bold (e.g. a bare
-        // Linux CI image) cannot tell them apart, so there is nothing to check.
+        // Semibold needs a 500 or 600 face; without one (e.g. DejaVu Sans on a bare Linux CI
+        // image: ExtraLight, Book, Bold) it must share a face with Regular or Bold.
         let family = fonts.sans_serif_family.clone();
         let weights: HashSet<u16> = fonts
             .font_system
@@ -1101,7 +1101,7 @@ mod tests {
             .filter(|f| f.families.iter().any(|(n, _)| *n == family))
             .map(|f| f.weight.0)
             .collect();
-        if weights.len() < 3 {
+        if !weights.iter().any(|w| (500..=600).contains(w)) {
             eprintln!("skipped: {family} only has weights {weights:?}");
             return;
         }
