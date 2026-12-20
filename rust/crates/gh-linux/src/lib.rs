@@ -1,8 +1,10 @@
 //! Linux platform integration. Mirrors the module paths of `gh-win32` so consumer crates can
 //! alias it (`extern crate gh_linux as gh_win32;`) and keep their call sites unchanged.
 //!
-//! Modules marked `shortcut:` are inert placeholders until their Linux backend lands
-//! (X11 capture/window finding, layer-shell HUD, XGrabKey hotkeys, tray, audio).
+//! Backends: X11 through XWayland (window lookup, capture, monitors, hotkey grabs), Hyprland IPC
+//! (window focus for Quick-Switch), StatusNotifierItem (tray), PipeWire/Pulse/ALSA players
+//! (sounds). The HUD itself is drawn by `gh-hud` as Wayland layer-shell surfaces. Remaining
+//! gaps are marked `shortcut:` where they live (e.g. gamepad).
 #![cfg(target_os = "linux")]
 
 pub mod audio;

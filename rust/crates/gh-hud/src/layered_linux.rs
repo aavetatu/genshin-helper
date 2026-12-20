@@ -49,19 +49,14 @@ pub fn resolve_screen_offset(configured: (i32, i32), env_offscreen: bool) -> (i3
     }
 }
 
-// shortcut: monitor geometry comes from the screen size until the display backend reports
-// per-monitor work areas.
-fn primary_screen_rect() -> (i32, i32, i32, i32) {
-    let (sw, sh) = gh_win32::capture::WindowFinder::get_screen_dimensions();
-    (0, 0, if sw > 0 { sw } else { 1920 }, if sh > 0 { sh } else { 1080 })
+/// Work area `(left, top, right, bottom)` of the monitor nearest the point, in XWayland coordinates.
+pub fn query_monitor_work_area(point_x: i32, point_y: i32) -> (i32, i32, i32, i32) {
+    gh_win32::capture::monitor_at(point_x, point_y).map_or((0, 0, 1920, 1080), |m| m.work_area)
 }
 
-pub fn query_monitor_work_area(_point_x: i32, _point_y: i32) -> (i32, i32, i32, i32) {
-    primary_screen_rect()
-}
-
-pub fn query_monitor_bounds(_point_x: i32, _point_y: i32) -> (i32, i32, i32, i32) {
-    primary_screen_rect()
+/// Full bounds `(left, top, right, bottom)` of the monitor nearest the point.
+pub fn query_monitor_bounds(point_x: i32, point_y: i32) -> (i32, i32, i32, i32) {
+    gh_win32::capture::monitor_at(point_x, point_y).map_or((0, 0, 1920, 1080), |m| m.bounds)
 }
 
 /// Configuration for `LayeredWindowHost` (same fields as the Windows host).

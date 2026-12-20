@@ -14,6 +14,6 @@ serde_json.workspace = true
 libc = "0.2"
 tokio.workspace = true
 image = { workspace = true, features = ["ico"] }
-x11rb = "0.14"
+x11rb = { version = "0.14", features = ["randr"] }
 tracing.workspace = true
 ksni = { version = "0.3.9", default-features = false, features = ["tokio"] }

@@ -68,6 +68,14 @@ pub(crate) fn active() -> Option<Client> {
     serde_json::from_str::<Value>(&request("j/activewindow")?).ok().as_ref().and_then(parse_client)
 }
 
+/// Space reserved by bars on monitor `name` as `[left, top, right, bottom]`; `None` outside Hyprland.
+pub(crate) fn reserved(name: &str) -> Option<[i32; 4]> {
+    let monitors: Value = serde_json::from_str(&request("j/monitors")?).ok()?;
+    let m = monitors.as_array()?.iter().find(|m| m.get("name").and_then(Value::as_str) == Some(name))?;
+    let r: Vec<i32> = m.get("reserved")?.as_array()?.iter().filter_map(|v| v.as_i64()?.try_into().ok()).collect();
+    r.try_into().ok()
+}
+
 /// Focuses a window: Hyprland 0.57+ Lua dispatch first, then the older `focuswindow` syntax.
 pub(crate) fn focus(address: isize) -> bool {
     let ok = |cmd: String| request(&cmd).is_some_and(|r| r.trim() == "ok");

@@ -171,7 +171,25 @@ impl Presenter {
     }
 
     /// The monitor whose layout rect contains `point`, and that monitor's top-left corner.
+    /// The output showing `point` and its origin. Frame positions are XWayland coordinates
+    /// (from the game window), so the XWayland monitor under the point is matched to the Wayland
+    /// output of the same name; the compositor's own layout can differ (rotated or negative
+    /// positions). Without XWayland monitors, falls back to Wayland positions.
     fn output_at(&self, point: (i32, i32)) -> Option<(wl_output::WlOutput, (i32, i32))> {
+        let x_monitors = gh_win32::capture::monitors();
+        if !x_monitors.is_empty() {
+            let m = x_monitors.iter().find(|m| {
+                let (l, t, r, b) = m.bounds;
+                rect_contains((l, t, r - l, b - t), point)
+            })?;
+            let named = self.state.outputs.outputs().find(|o| {
+                self.state.outputs.info(o).and_then(|i| i.name).as_deref() == Some(m.name.as_str())
+            });
+            // Compositors without wl_output names fall through to the position match below.
+            if let Some(output) = named {
+                return Some((output, (m.bounds.0, m.bounds.1)));
+            }
+        }
         self.state.outputs.outputs().find_map(|output| {
             let info = self.state.outputs.info(&output)?;
             let (x, y) = info.logical_position.unwrap_or(info.location);

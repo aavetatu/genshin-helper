@@ -4,15 +4,52 @@
 //! window does not hold other clients' content, so regions outside the game window return `None`.
 
 use crate::wgc_hdr::{MonitorHdrInfo, WgcWindowCaptureOutcome};
+pub use crate::x11::Monitor;
 use crate::x11::{WinRect, with_x11};
 use gh_core::frame::{FrameBuf, PixelFormat};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Last game window found by `get_game_window`, used to map screen regions into it.
 static LAST_GAME: Mutex<Option<WinRect>> = Mutex::new(None);
 
 fn last_game() -> Option<WinRect> {
     *LAST_GAME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// All monitors in XWayland coordinates, work areas minus Hyprland bars. Cached for 2 s: HUDs
+/// ask every frame and monitors rarely change.
+pub fn monitors() -> Vec<Monitor> {
+    static CACHE: Mutex<Option<(Instant, Vec<Monitor>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, list)) = cache.as_ref()
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        return list.clone();
+    }
+    let mut list = with_x11(|x| x.monitors()).unwrap_or_default();
+    for m in &mut list {
+        if let Some([l, t, r, b]) = crate::hyprland::reserved(&m.name) {
+            let (ml, mt, mr, mb) = m.bounds;
+            m.work_area = (ml + l, mt + t, mr - r, mb - b);
+        }
+    }
+    *cache = Some((Instant::now(), list.clone()));
+    list
+}
+
+/// The monitor containing the point, else the nearest one (Win32 `MONITOR_DEFAULTTONEAREST`).
+pub fn monitor_at(x: i32, y: i32) -> Option<Monitor> {
+    nearest_monitor(&monitors(), x, y).cloned()
+}
+
+fn nearest_monitor(list: &[Monitor], x: i32, y: i32) -> Option<&Monitor> {
+    let dist = |&(l, t, r, b): &(i32, i32, i32, i32)| {
+        let dx = (l - x).max(x - (r - 1)).max(0);
+        let dy = (t - y).max(y - (b - 1)).max(0);
+        i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy)
+    };
+    list.iter().min_by_key(|m| dist(&m.bounds))
 }
 
 fn window_id(hwnd: isize) -> Option<u32> {
@@ -121,12 +158,16 @@ impl WindowFinder {
     ) -> bool {
         Self::is_window_foreground(hwnd)
     }
-    // shortcut: fixed 1920x1080 until monitor geometry comes from the display backend.
+    /// Size of the primary monitor (Win32 `SM_CXSCREEN`/`SM_CYSCREEN`), 1920x1080 without X11.
     pub fn get_screen_dimensions() -> (i32, i32) {
-        (1920, 1080)
+        let all = monitors();
+        all.iter()
+            .find(|m| m.primary)
+            .or(all.first())
+            .map_or((1920, 1080), |m| (m.bounds.2 - m.bounds.0, m.bounds.3 - m.bounds.1))
     }
     pub fn get_monitor_count() -> usize {
-        1
+        monitors().len().max(1)
     }
     pub fn get_browser_window() -> Option<(isize, i32, i32, i32, i32)> {
         None
@@ -224,6 +265,31 @@ impl ScreenCapturer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearest_monitor_prefers_containing_then_closest() {
+        let mon = |name: &str, bounds| Monitor { name: name.into(), primary: false, bounds, work_area: bounds };
+        let list = [mon("DP-1", (0, 0, 1920, 1080)), mon("HDMI-A-2", (1920, 0, 3840, 1080)), mon("DP-3", (3840, 0, 4920, 1920))];
+        let at = |x, y| nearest_monitor(&list, x, y).map(|m| m.name.as_str());
+        assert_eq!(at(1919, 500), Some("DP-1"));
+        assert_eq!(at(1920, 500), Some("HDMI-A-2"));
+        assert_eq!(at(4000, 1500), Some("DP-3"));
+        assert_eq!(at(-50, 2000), Some("DP-1"), "offscreen points snap to the nearest monitor");
+        assert_eq!(at(3000, 1500), Some("HDMI-A-2"));
+        assert_eq!(nearest_monitor(&[], 0, 0), None);
+    }
+
+    /// Read-only: `cargo test -p gh-linux live_monitors -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_monitors_match_xwayland_layout() {
+        let all = monitors();
+        for m in &all {
+            println!("{m:?}");
+        }
+        assert!(!all.is_empty(), "no XWayland monitors");
+        println!("screen {:?}, count {}", WindowFinder::get_screen_dimensions(), WindowFinder::get_monitor_count());
+    }
 
     /// Needs a running game: `cargo test -p gh-linux live_game -- --ignored --nocapture`.
     #[test]

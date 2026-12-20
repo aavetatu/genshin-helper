@@ -10,7 +10,19 @@ use x11rb::errors::ReplyError;
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ConnectionExt as _, ImageFormat, ImageOrder, MapState, Window,
 };
+use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
+
+/// A monitor as XWayland lays it out, in the same root coordinates as game windows; these can
+/// differ from the compositor's own layout (e.g. no negative positions). Rects are
+/// `(left, top, right, bottom)`, like Win32 `RECT`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Monitor {
+    pub name: String,
+    pub primary: bool,
+    pub bounds: (i32, i32, i32, i32),
+    pub work_area: (i32, i32, i32, i32),
+}
 
 /// A viewable top-level window in root (screen) coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +91,20 @@ impl X11 {
             .get_property(false, window, property, AtomEnum::WINDOW, 0, 4096)?
             .reply()?;
         Ok(reply.value32().map(|v| v.collect()).unwrap_or_default())
+    }
+
+    pub fn monitors(&self) -> Result<Vec<Monitor>, ReplyError> {
+        let reply = self.conn.randr_get_monitors(self.root, true)?.reply()?;
+        reply
+            .monitors
+            .iter()
+            .map(|m| {
+                let name = self.conn.get_atom_name(m.name)?.reply()?.name;
+                let (x, y) = (i32::from(m.x), i32::from(m.y));
+                let bounds = (x, y, x + i32::from(m.width), y + i32::from(m.height));
+                Ok(Monitor { name: String::from_utf8_lossy(&name).into_owned(), primary: m.primary, bounds, work_area: bounds })
+            })
+            .collect()
     }
 
     pub fn active_window(&self) -> Result<Option<Window>, ReplyError> {

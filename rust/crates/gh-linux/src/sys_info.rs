@@ -109,24 +109,40 @@ pub fn collect_os_env_info() -> OsEnvInfo {
     }
 }
 
-// shortcut: one monitor sized from `WindowFinder` (same source as `get_monitor_count`) until the
-// display backend enumerates real outputs.
+/// Monitors as XWayland lays them out (see `capture::monitors`); one 1920x1080 monitor without X11.
 pub fn collect_display_topology() -> DisplayTopology {
-    let (w, h) = crate::capture::WindowFinder::get_screen_dimensions();
-    let rect = [0, 0, w, h];
-    DisplayTopology {
-        monitor_count: 1,
-        primary_screen: [w, h],
-        monitors: vec![MonitorInfo {
-            index: 0,
-            is_primary: true,
-            bounds: rect,
-            work_area: rect,
+    let rect = |(l, t, r, b): (i32, i32, i32, i32)| [l, t, r, b];
+    let mut monitors: Vec<MonitorInfo> = crate::capture::monitors()
+        .iter()
+        .enumerate()
+        .map(|(index, m)| MonitorInfo {
+            index,
+            is_primary: m.primary,
+            bounds: rect(m.bounds),
+            work_area: rect(m.work_area),
             dpi_x: 96,
             dpi_y: 96,
             scale_pct: 100,
             refresh_hz: 0,
-        }],
+        })
+        .collect();
+    if monitors.is_empty() {
+        let full = [0, 0, 1920, 1080];
+        monitors.push(MonitorInfo {
+            index: 0,
+            is_primary: true,
+            bounds: full,
+            work_area: full,
+            dpi_x: 96,
+            dpi_y: 96,
+            scale_pct: 100,
+            refresh_hz: 0,
+        });
+    }
+    DisplayTopology {
+        monitor_count: monitors.len(),
+        primary_screen: crate::capture::WindowFinder::get_screen_dimensions().into(),
+        monitors,
     }
 }
 
